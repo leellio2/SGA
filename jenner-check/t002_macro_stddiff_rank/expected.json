@@ -1,0 +1,22 @@
+{
+  "_captured_at": "2026-12-07T07:45:45.917336Z",
+  "_captured_run_id": "r_d1994cb5140241f997b0ad35013704c6",
+  "status": "ok",
+  "exit_code": 1,
+  "log_contains": [
+    "NOTE: The data set WORK.DEMO has 16 observations and 6 variables.",
+    "NOTE: Table WORK.RES_BMI_RANK created with 4 columns.",
+    "NOTE: PROC PRINT data=WORK.RES_BMI_RANK"
+  ],
+  "log_does_not_contain": [
+    "ERROR:",
+    "[JENNER-ERROR"
+  ],
+  "diagnostics": {
+    "parse_warnings": [],
+    "runtime_warnings": [
+      "The file WORK.CATFREQ (memtype=DATA) was not found, but appears on a DELETE statement.",
+      "The file WORK.TEMP_7 (memtype=DATA) was not found, but appears on a DELETE statement."
+    ]
+  }
+}

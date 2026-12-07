@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_macro_stddiff",
+  "source_file": "diagSGA.sas",
+  "source_blob_sha": "3ef5e9d652539c01e31819fb6a32843ae826ad5e",
+  "source_commit": "1e1832612d14f0cc2c472d71dd981525f29b6119",
+  "notes": "Caller for the stddiff macro (macro text byte-identical, lines 606-1037 of diagSGA.sas); one weighted call per covariate (age, bmi, smoker, sex) on a 16-row mock dataset, results stacked and printed."
+}
