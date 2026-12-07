@@ -1,0 +1,545 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4          * modified STDDIFF macro;
+5          %macro stddiff(inds=, groupvar =, numvars=, charvars=, wtvar=, stdfmt=8.4, outds = stddiff_result);
+6             * create a table to store stddiff and means/percentages;
+7             proc sql;
+8                create table &outds.
+9                   (VarName char(32),
+10            		Stddiff char (10),
+11         			col1 char(10),
+12         			col2 char(10)
+13                  );
+14            quit;
+15
+16            * delete records if the group variable is missing;
+17            data base_data;
+18          	   set &inds.;
+19          	   where &GroupVar. ne .;
+20            run;
+21
+22            * remove leading or tailing blanks;
+23            %let groupvar = %sysfunc(strip(&GroupVar.));
+24
+25            * part 1: compare continuous variables *;
+26            %if %length(&numvars.) > 0 %then %do;
+27
+28               * remove multiple blanks and get the total number of continuous variables;
+29         	   %let numvar = %sysfunc(compbl(&numvars.));
+30         	   %let numvar = %sysfunc(strip(&numvar.));
+31         	   %let n_convar = %sysfunc(countc(&numvar.,' '));
+32         	   %let n_convar = %eval(&n_convar. + 1);
+33
+34               * summarize variables one-by-one;
+35         	   %do ii = 1 %to &n_convar.;
+36
+37             	   %let convar = %sysfunc(scan(&numvar.,&ii.,' '));
+38
+39         		   %if %index(&convar., /r) > 0 %then %do;
+40             		   %let convar = %sysfunc(scan(&convar.,1,'/'));
+41             		   %let convar = %sysfunc(strip(&convar.));
+42
+43             		   data temp_1;
+44              			   set base_data (keep = &groupvar. &convar. &wtvar.);
+45             		   run;
+46
+47                     * rank a variable;
+48             		   proc rank data=temp_1 out=temp_2;
+49                  	   var &convar.;
+50                 		   ranks rank_&convar.;
+51             		   run;
+52
+53                     * get ranked-mean and sd;
+54         			   proc means data = temp_2 vardef=weight;
+55         				   class &groupvar.;
+56         				   var rank_&convar.;
+57         				   weight &wtvar.;
+58         				   output out = temp_3 mean = _mean_  std = _std_;
+59         			   run;
+60
+61         			   data temp_3;
+62         				   set temp_3;
+63         				   where _type_ = 1;
+64         			   run;
+65
+66         			   proc sort data = temp_3;
+67         				   by &groupvar.;
+68         			   run;
+69         	     	   %end;
+70
+71         		   %else %do;
+72         	    	   %let convar = %sysfunc(strip(&convar.));
+73         	    	   data temp_1;
+74         	    	 	   set base_data (keep = &groupvar. &convar. &wtvar.);
+75         	    	   run;
+76
+77         	    	   data temp_2;
+78         	     		   set temp_1;
+79         	    	   run;
+80
+81         	         * get mean and sd;
+82         			   proc means data = temp_2 vardef=weight;
+83         				   class &groupvar.;
+84         				   var &convar.;
+85         				   weight &wtvar.;
+86         				   output out = temp_3 mean = _mean_  std = _std_;
+87         			   run;
+88
+89         			   data temp_3;
+90         				   set temp_3;
+91         				   where _type_ = 1;
+92         			   run;
+93
+94         			   proc sort data = temp_3;
+95         				   by &groupvar.;
+96         			   run;
+97             		   %end;
+98
+99                  * calculate stddiff *;
+100        	      proc sql;
+101        	    	   create table temp_4 as
+102        	    		   select (a._mean_ - b._mean_)/sqrt((a._std_**2 + b._std_**2)/2) as d,
+103        				           a._mean_ as e,
+104        				           b._mean_ as f
+105        	    		   from temp_3(where = (&groupvar = 1)) as a,
+106        	      		     temp_3(where = (&groupvar = 0)) as b;
+107        	      quit;
+108
+109        	      data temp_5;
+110        	   	   set temp_4;
+111        	         stddiff = compress(put(d,&stdfmt.));
+112        			   col1v = compress(put(e,5.1));
+113        			   col2v = compress(put(f,5.1));
+114        	         keep col1v col2v stddiff;
+115        	      run;
+116
+117        	      * insert into std table;
+118        	      proc sql noprint;
+119        	    	   select stddiff into: std_value from temp_5;
+120        			   select col1v into: col1val from temp_5;
+121        			   select col2v into: col2val from temp_5;
+122        	    	   insert into &outds.  values("&convar.","&std_value.","&col1val","&col2val");
+123        	      quit;
+124
+125        	      * delete temporary data sets *;
+126        	      proc datasets lib = work nodetails nolist;
+127        	         delete temp_1 - temp_5;
+128        	      quit;
+129           	   %end;
+130           %end;
+131
+132        * part 2: compare categorical variables     *;
+133        %if %length(&charvars.) > 0 %then %do;
+134        	%let n_charvar = %sysfunc(countw(&charvars.));
+135
+136           * get column percents for each levels of the variable by the group;
+137        	%do jj = 1 %to &n_charvar.;
+138           		%let char_var = %scan(&charvars., &jj.);
+139           		%let char_var = %sysfunc(strip(&char_var.));
+140        		  data temp_1;
+141        		   	set base_data (keep = &groupvar. &char_var. &wtvar.);
+142        		  run;
+143
+144        		  proc sql;
+145        		   	create table temp_2 as
+146        		   	select distinct &char_var. as &char_var.
+147        		   	from temp_1
+148        			where &char_var. is not missing;
+149        		  quit;
+150
+151        		  proc sql noprint;
+152        		   	select count(*) into :_mylevel_ from temp_2;
+153        		  quit;
+154
+155           	  %let _mylevel_ = %sysfunc(strip(&_mylevel_.));
+156
+157        		  data temp_3;
+158        		   	set temp_2;
+159        		   		do &groupvar. = 0,1 ;
+160        		    	      output;
+161        		   		   end;
+162        		  run;
+163
+164        		  ods output CrossTabFreqs = temp_4;
+165          		  proc freq data = temp_1;
+166           	     table &char_var. * &groupvar.;
+167        			     %if %length(&wtvar.) > 0 %then %do;
+168        				  weight &wtvar.;
+169        				  %end;
+170          		  run;
+171
+172        	  	  proc sql;
+173        	        create table  temp_5 as select a.*, b.ColPercent
+174        	   		from temp_3 as a
+175        	   		left join temp_4 as b
+176        	   		on a.&groupvar. = b.&groupvar. and a.&char_var. = b.&char_var.;
+177        	  	  quit;
+178
+179        	  	  data temp_6;
+180        	        set temp_5;
+181        	   	  if ColPercent = . then ColPercent = 0;
+182        	  	  run;
+183
+184          		  proc sort data = temp_6 out = catfreq;
+185           		  by &groupvar. &char_var.;
+186          		  run;
+187
+188          		  proc datasets lib = work nodetails nolist;
+189           		  delete  temp_1 - temp_6;
+190          		  quit;
+191
+192                * if a categorical variable only has one level: 0 or 1;
+193                * stddiff = 0 *;
+194        		  %if &_mylevel_. = 1 %then %do;
+195          		     proc sql noprint;
+196           		     insert into &outds. values("&char_var.", "0"," "," ");
+197          			  quit;
+198           		  %end;
+199
+200        		  %else %if &_mylevel_. = 2 %then %do;
+201
+202          		  data temp_7;
+203           	     set catfreq;
+204          			  where &char_var. = 1;
+205           		  ColPercent = ColPercent/100;
+206          		  run;
+207
+208          		  proc sql;
+209                   create table temp_8 as
+210           		  select (a.ColPercent - b.ColPercent)/(sqrt((a.ColPercent*(1-a.ColPercent) +
+211             					 b.ColPercent*(1-b.ColPercent))/2)) as d,
+212        				       a.ColPercent as e,
+213        				       b.ColPercent as f
+214           				    from temp_7(where = (&groupvar = 1)) as a,
+215             		    	    temp_7(where = (&groupvar = 0)) as b;
+216         		  quit;
+217
+218          		  data temp_9;
+219                   set temp_8;
+220                   stddiff = compress(put(d,&stdfmt.));
+221          			  col1v = compress(put(100*e,5.1));
+222        			  col2v = compress(put(100*f,5.1));
+223        	        keep col1v col2v stddiff;
+224                run;
+225
+226          		  proc sql noprint;
+227                   select stddiff into: std_value from temp_9;
+228        			  select col1v into: col1val from temp_9;
+229        			  select col2v into: col2val from temp_9;
+230        	    	  insert into &outds.  values("&char_var.","&std_value.","&col1val","&col2val");
+231                quit;
+232
+233          		  proc datasets lib = work nodetails nolist;
+234           	     delete  temp_7 temp_8 temp_9;
+235          		  quit;
+236            	  %end;
+237
+238        		%else %if &_mylevel_. > 2 %then %do;
+239           	   %let _k_ = %eval(&_mylevel_. - 1);
+240           		%let _k_ = %sysfunc(strip(&_k_.));
+241
+242          			data temp_7;
+243           		   set catfreq;
+244          				by &groupvar.;
+245           			if last.&groupvar. then delete;
+246           			ColPercent = ColPercent/100;
+247          			run;
+248
+249          			proc sql noprint;
+250           		   select ColPercent format=9.6 into :tlist separated by ' '
+251        				from temp_7 where &groupvar. = 1;
+252          				select ColPercent format=9.6 into :clist separated by ' '
+253        				from temp_7 where &groupvar. = 0;
+254          			quit;
+255
+256              * vector T, C and T-C *;
+257          			data t_1;
+258           		   array t{*}  t1- t&_k_.   (&tlist.);
+259           			array c{*}  c1- c&_k_.   (&clist.);
+260           			array tc{*} tc1 - tc&_k_. ;
+261           			do i = 1 to dim(t);
+262            			   tc{i} = t{i} - c{i};
+263           				end;
+264           			drop i;
+265          			run;
+266
+267              * each column has one element of a S covariance matrix (k x k) *;
+268        			%let _dm = ;
+269        			%let _dm = %eval(&_k_.*&_k_.);
+270          			data covdata;
+271           		   array t{*}  t1- t&_k_.  (&tlist.);
+272           			array c{*}  c1- c&_k_.   (&clist.);
+273           			array cv{&_k_.,&_k_.} x1 -x&_dm.;
+274           			do i = 1 to &_k_.;
+275            				do j = 1 to &_k_.;
+276             					if i = j then do;
+277              				   cv{i,j} = 0.5*(t{i}*(1-t{i}) + c{i}*(1-c{i}));
+278              					end;
+279             					else do;
+280              				   cv{i,j} = -0.5 * (t[i] * t[j] + c[i] * c[j]);
+281              					end;
+282            					if cv{&_k_.,&_k_.] ne . then output;
+283            				   end;
+284          				   end;
+285          			 run;
+286
+287          			 proc transpose data = covdata(keep = x1 -x&_dm.) out = covdata_1;
+288          			 run;
+289
+290          			 data covdata_2;
+291           		    set covdata_1;
+292           			 retain id gp 1;
+293           			 if mod(_n_ - 1,&_k_.) = 0 then gp = gp + 1;
+294          			 run;
+295
+296        		  	 proc sort data = covdata_2 ;
+297        		       by gp id;
+298        		  	 run;
+299
+300        			 data covdata_3;
+301        		       set covdata_2;
+302        		   	 by gp id;
+303        		   	 retain lp;
+304        		   	 if first.gp then lp = 0;
+305        		   	 lp = lp+1;
+306        		  	 run;
+307
+308                  * transpose to a S variance-covariance matrix format *;
+309
+310        		  	 data covdata_4;
+311        		       set covdata_3;
+312        		   	 retain y1-y&_k_.;
+313        		   	 array cy{1:&_k_.} y1-y&_k_.;
+314        		   	 by gp id;
+315        		   	 if first.gp then do;
+316        		    	    do k = 1 to &_k_.;
+317        		     		    cy{k} = .;
+318        				       end;
+319        		   		 end;
+320        		   	 cy{lp} = col1;
+321        		   	 if last.gp then output;
+322        		   	 keep y:;
+323        		  	 run;
+324
+325                  * get inverse of S matrix *;
+326        		    data A_1;
+327        		       set covdata_4;
+328        		       array _I{*} I1-I&_k_.;
+329        		       do j=1 to &_k_.;
+330        		          if j=_n_ then _I[j]=1;
+331        		          else _I[j]=0;
+332        		          end;
+333        		       drop j;
+334        		    run;
+335
+336                  * solve the inverse of the matrix *;
+337                  %macro inv;
+338            	       %do j=1 %to &_k_.;
+339            		       proc orthoreg data=A_1 outest=A_inv_&j.(keep=y1-y&_k_.) noprint singular=1E-16;
+340             			       model I&j=y1-y&_k_. /noint;
+341            		       run;
+342            		       quit;
+343            	          %end;
+344
+345           		    data A_inverse;
+346            		       set %do j=1 %to &_k_.;
+347             		          A_inv_&j
+348             	             %end;;
+349           		    run;
+350                  %mend;
+351                  %inv;
+352
+353          		    proc transpose data=A_inverse out=A_inverse_t;
+354          		    run;
+355
+356                  * calculate the mahalanobis distance *;
+357          		    data t_2;
+358           		    set A_inverse_t;
+359           			 array t{*}  t1- t&_k_.  (&tlist.);
+360           			 array c{*}  c1- c&_k_.  (&clist.);
+361           			 i = _n_;
+362           			 trt = t{i};
+363           			 ctl = c{i};
+364           			 tc = t{i} - c{i};
+365          		    run;
+366
+367        		    data t_3;
+368           		    set t_2;
+369           			 array aa{&_k_.} col1 - col&_k_.;
+370           			 array bb{&_k_.} bb1- bb&_k_.;
+371           			 do i = 1 to &_k_.;
+372            			    bb{i} = aa{i}*tc;
+373           			    end;
+374          		    run;
+375
+376          		    proc summary data = t_3 ;
+377           		    var bb1-bb&_k_.;
+378           			 output out = t_4 sum =;
+379          		    run;
+380
+381          		    data t_5;
+382           		    merge t_1 t_4;
+383           			 array d1{*} tc1- tc&_k_. ;
+384           			 array d2{*} bb1-bb&_k_.;
+385           			 array d3{*} y1-y&_k_.;
+386           			 do i = 1 to &_k_.;
+387           			    d3{i} = d1{i}*d2{i};
+388           			    end;
+389           			 d = sqrt(sum(of y1-y&_k_.));
+390           			 stddiff = compress(put(d,&stdfmt.));
+391
+392           			 keep stddiff;
+393          		    run;
+394
+395          		    proc sql noprint;
+396           		    select  stddiff into: std_value from t_5;
+397           			 insert into &outds.  values("&char_var.","&std_value."," "," ");
+398          		    quit;
+399
+400        		    data t_6;
+401        			    merge catfreq(where=(&groupvar=1) rename=ColPercent=col1v)
+402        			          catfreq(where=(&groupvar=0) rename=ColPercent=col2v);
+403
+404        			    keep &char_var col1v col2v;
+405                  run;
+406
+407        		    data t_7;
+408        			    attrib VarName length=$32.;
+409        			    set t_6;
+410
+411         			    col1 = compress(put(col1v,5.1));
+412        			    col2 = compress(put(col2v,5.1));
+413        			    VarName = &char_var;
+414
+415                     keep VarName col1 col2;
+416                  run;
+417
+418        		    data &outds.;
+419        			    set &outds
+420        			        t_7;
+421                  run;
+422
+423          		    proc datasets lib = work nodetails nolist;
+424           		    delete covdata covdata_1 covdata_2 covdata_3 covdata_4
+425              		        A_1 A_inverse A_inverse_t t_1 t_2 t_3 t_4 t_5 t_6 t_7 A_inv_:;
+426          		    quit;
+427        	       %end;
+428        	   %end;
+429           %end;
+430
+431           proc datasets lib = work nodetails nolist;
+432             delete Catfreq  Base_data temp_7;
+433           quit;
+434           title;
+435        %mend;
+436
+437        data demo;
+438           input trt age bmi smoker sex wgt;
+439           datalines;
+456        ;
+457        run;
+NOTE: DATA WORK.DEMO
+
+NOTE: Processing inline DATALINES (16 lines)
+
+NOTE: The data set WORK.DEMO has 16 observations and 6 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+458
+459        %stddiff(inds=demo, groupvar=trt, numvars=bmi/r, wtvar=wgt, outds=res_bmi_rank);
+NOTE: PROC SQL 
+
+NOTE: Table WORK.RES_BMI_RANK created with 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: DATA WORK.BASE_DATA
+
+
+NOTE: There were 16 observations read from the data set WORK.DEMO.
+      WHERE trt not = .;
+NOTE: The data set WORK.BASE_DATA has 16 observations and 6 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.TEMP_1
+
+
+NOTE: There were 16 observations read from the data set WORK.BASE_DATA.
+NOTE: The data set WORK.TEMP_1 has 16 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC RANK data=WORK.TEMP_1 out=WORK.TEMP_2
+
+
+NOTE: There were 16 observations read from the data set WORK.TEMP_1.
+NOTE: The data set WORK.TEMP_2 has 16 observations and 4 variables.
+NOTE: PROC RANK elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC MEANS
+NOTE: Output dataset WORK.TEMP_3 has 3 observations and 5 variables.
+NOTE: PROC MEANS statement used.
+NOTE: DATA WORK.TEMP_3
+
+
+NOTE: There were 2 observations read from the data set WORK.TEMP_3.
+      WHERE _type_=1;
+NOTE: The data set WORK.TEMP_3 has 2 observations and 5 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SORT data=WORK.TEMP_3
+
+NOTE: There were 2 observations read from the data set WORK.TEMP_3.
+NOTE: The data set WORK.TEMP_3 has 2 observations and 5 variables.
+NOTE: PROC SORT statement used.
+NOTE: PROC SQL 
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.TEMP_4 created, with 1 rows and 3 columns.
+NOTE: PROC SQL statement used.
+NOTE: DATA WORK.TEMP_5
+
+
+NOTE: There were 1 observations read from the data set WORK.TEMP_4.
+NOTE: The data set WORK.TEMP_5 has 1 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SQL 
+
+NOTE: PROC SQL statement used.
+NOTE: PROC SQL 
+
+NOTE: PROC SQL statement used.
+NOTE: PROC SQL 
+
+NOTE: PROC SQL statement used.
+NOTE: PROC SQL 
+
+NOTE: 1 row(s) inserted into res_bmi_rank.
+NOTE: PROC SQL statement used.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.TEMP_1 (memtype=DATA).
+NOTE: Deleting WORK.TEMP_2 (memtype=DATA).
+NOTE: Deleting WORK.TEMP_3 (memtype=DATA).
+NOTE: Deleting WORK.TEMP_4 (memtype=DATA).
+NOTE: Deleting WORK.TEMP_5 (memtype=DATA).
+NOTE: PROC DATASETS library=WORK
+
+WARNING: The file WORK.CATFREQ (memtype=DATA) was not found, but appears on a DELETE statement.
+NOTE: Deleting WORK.BASE_DATA (memtype=DATA).
+WARNING: The file WORK.TEMP_7 (memtype=DATA) was not found, but appears on a DELETE statement.
+460
+461        proc print data=res_bmi_rank; title "Rank-based standardized difference for bmi"; run;
+NOTE: PROC PRINT data=WORK.RES_BMI_RANK
+
+
+NOTE: There were 1 observations read from the data set WORK.RES_BMI_RANK.
+NOTE: PROC PRINT elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds

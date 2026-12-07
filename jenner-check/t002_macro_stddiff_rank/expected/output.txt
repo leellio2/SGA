@@ -1,0 +1,22 @@
+                                                   The Jenner System                07:45 Monday, December 7, 2026     1
+
+                                                  The MEANS Procedure
+
+                                             Analysis Variable : rank_bmi
+
+                                 N
+                        trt    Obs     N            Mean         Std Dev         Minimum         Maximum
+               -----------------------------------------------------------------------------------------
+                          0      8     8       6.2625000       3.9960723       1.0000000      12.0000000
+
+                          1      8     8      10.6250000       4.1212104       4.0000000      16.0000000
+               -----------------------------------------------------------------------------------------
+
+                                       Rank-based standardized difference for bmi                                      2
+                                                                                    07:45 Monday, December 7, 2026
+
+                                                Var
+                                         Obs    Name    Stddiff    col1    col2
+
+                                          1     bmi     1.0747     10.6    6.3
+
